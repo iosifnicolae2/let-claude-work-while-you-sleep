@@ -74,11 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Let Claude Work: screens off, Mac stays awake" as CFString,
             &sleepBlock)
         refreshUI()
-        // Short pause so the click that opened the menu doesn't wake the screens right away.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self, isRunning else { return }
-            blackout.show()
-        }
+        blackout.show()
     }
 
     private func stop() {

@@ -39,20 +39,52 @@ enum Displays {
         }
     }
 
-    /// Turns each display off or on, one at a time (macOS may refuse one); returns those it changed.
-    /// macOS keeps a display off even after this app quits, so every way out must turn it back on.
+    /// Turns each display off or on, one at a time and in the order given (macOS may refuse one); returns
+    /// those it changed. Each step leaves a new set of screens, which macOS lays out the way it saved for that
+    /// set, so the order matters. One change for them all doesn't help: macOS still takes them one by one, in
+    /// an order of its own. macOS keeps a display off even after this app quits, so every way out must turn it
+    /// back on.
+    ///
+    /// Each step also asks for `modes` on the screens on after it: the set in between may be saved with another
+    /// resolution or refresh rate, and a screen switched to it goes dark and comes back (and again at the next
+    /// step). A step macOS refuses that way is done again without them.
     @discardableResult
-    static func setEnabled(_ displays: [CGDirectDisplayID], _ enabled: Bool) -> [CGDirectDisplayID] {
-        guard let configureEnabled else { return [] }
-        return displays.filter { display in
-            var config: CGDisplayConfigRef?
-            guard CGBeginDisplayConfiguration(&config) == .success else { return false }
-            guard configureEnabled(config, display, enabled) == .success else {
-                CGCancelDisplayConfiguration(config)
-                return false
+    static func setEnabled(_ displays: [CGDirectDisplayID], _ enabled: Bool,
+                           keeping modes: [CGDirectDisplayID: CGDisplayMode] = [:]) -> [CGDirectDisplayID] {
+        let onAtStart = Set(online())
+        var changed: [CGDirectDisplayID] = []
+        for display in displays {
+            let stepped = Set(changed + [display])
+            let onAfter = enabled ? onAtStart.union(stepped) : onAtStart.subtracting(stepped)
+            let kept = modes.filter { onAfter.contains($0.key) }
+            if configure(display, enabled, kept) || (!kept.isEmpty && configure(display, enabled, [:])) {
+                changed.append(display)
             }
-            return CGCompleteDisplayConfiguration(config, .forSession) == .success
         }
+        return changed
+    }
+
+    private static func configure(_ display: CGDirectDisplayID, _ enabled: Bool,
+                                  _ modes: [CGDirectDisplayID: CGDisplayMode]) -> Bool {
+        guard let configureEnabled else { return false }
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success else { return false }
+        guard configureEnabled(config, display, enabled) == .success else {
+            CGCancelDisplayConfiguration(config)
+            return false
+        }
+        for (screen, mode) in modes {
+            _ = CGConfigureDisplayWithDisplayMode(config, screen, mode, nil)
+        }
+        return CGCompleteDisplayConfiguration(config, .forSession) == .success
+    }
+
+    private static func online() -> [CGDirectDisplayID] {
+        var count: UInt32 = 0
+        CGGetOnlineDisplayList(0, nil, &count)
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetOnlineDisplayList(count, &displays, &count)
+        return Array(displays.prefix(Int(count)))
     }
 
     /// A display's frame in AppKit's coordinates, current even while the layout is changing.
