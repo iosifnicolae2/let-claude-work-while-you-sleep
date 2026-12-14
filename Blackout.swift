@@ -8,6 +8,7 @@ import IOKit.pwr_mgt
 @MainActor
 final class Blackout {
     private static let turnedOffKey = "turnedOffDisplays"
+    private static let turnedOffScreensKey = "turnedOffScreens"
     private let onUserReturn: () -> Void
     private var windows: [(display: CGDirectDisplayID, window: NSWindow)] = []
     private var savedBrightness: [CGDirectDisplayID: Float] = [:]
@@ -54,19 +55,31 @@ final class Blackout {
         }
     }
 
-    /// Turns on the screens a previous run left off, if it ended without `hide` (a crash or a forced quit).
+    /// Turns on the screens this app turned off: from `hide`, and at launch if a previous run ended without it
+    /// (a crash or a forced quit). A screen that reconnected while off is back under a new ID, so the screens
+    /// are found by what they are as well as by the IDs they had.
     static func turnBackOn() {
-        let saved = UserDefaults.standard.array(forKey: turnedOffKey) as? [UInt32] ?? []
-        Displays.setEnabled(saved, true)
-        UserDefaults.standard.removeObject(forKey: turnedOffKey)
+        let defaults = UserDefaults.standard
+        let savedIDs = defaults.array(forKey: turnedOffKey) as? [UInt32] ?? []
+        let screens = (defaults.array(forKey: turnedOffScreensKey) as? [[String: UInt32]] ?? [])
+            .compactMap(Screen.init(saved:))
+        let renumbered = Displays.turnedOff(screens).filter { !savedIDs.contains($0) }
+        Displays.setEnabled(savedIDs + renumbered, true)
+        defaults.removeObject(forKey: turnedOffKey)
+        defaults.removeObject(forKey: turnedOffScreensKey)
     }
 
     /// Notes the screens before turning them off, so the next launch can turn them on if this one dies.
     private func turnOff(_ displays: [CGDirectDisplayID]) -> [CGDirectDisplayID] {
-        UserDefaults.standard.set(displays, forKey: Self.turnedOffKey)
+        Self.note(displays)
         let off = Displays.setEnabled(displays, false)
-        UserDefaults.standard.set(off, forKey: Self.turnedOffKey)
+        Self.note(off)
         return off
+    }
+
+    private static func note(_ displays: [CGDirectDisplayID]) {
+        UserDefaults.standard.set(displays, forKey: turnedOffKey)
+        UserDefaults.standard.set(displays.compactMap(Screen.init).map(\.saved), forKey: turnedOffScreensKey)
     }
 
     /// Asks how long since the last input, so no Accessibility permission is needed. Only hardware input

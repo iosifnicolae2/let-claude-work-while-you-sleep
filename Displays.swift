@@ -13,6 +13,22 @@ enum Displays {
         return Array(displays.prefix(Int(count)))
     }
 
+    /// Every display macOS knows, the turned-off ones included (the CoreGraphics lists leave those out).
+    static func all() -> [CGDirectDisplayID] {
+        guard let displayList else { return active() }
+        var displays = [CGDirectDisplayID](repeating: 0, count: 32)
+        var count: UInt32 = 0
+        guard displayList(UInt32(displays.count), &displays, &count) == .success else { return active() }
+        return Array(displays.prefix(Int(count)))
+    }
+
+    /// The displays that show these screens and are turned off now, under whatever ID macOS gives them today.
+    static func turnedOff(_ screens: [Screen]) -> [CGDirectDisplayID] {
+        all().filter { display in
+            CGDisplayIsOnline(display) == 0 && Screen(display).map(screens.contains) == true
+        }
+    }
+
     static func physical() -> [CGDirectDisplayID] {
         let screens = hardwareScreens()
         return active().filter { display in
@@ -52,6 +68,12 @@ enum Displays {
         dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY), "SLSConfigureDisplayEnabled"
     ).map { unsafeBitCast($0, to: ConfigureEnabled.self) }
 
+    private typealias DisplayList = @convention(c) (
+        UInt32, UnsafeMutablePointer<CGDirectDisplayID>, UnsafeMutablePointer<UInt32>) -> CGError
+    private static let displayList = dlsym(
+        dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY), "SLSGetDisplayList"
+    ).map { unsafeBitCast($0, to: DisplayList.self) }
+
     /// Vendor and serial of every real screen, as the graphics hardware (IOKit) sees them.
     private static func hardwareScreens() -> [(vendor: UInt32, serial: UInt32?)] {
         var screens: [(vendor: UInt32, serial: UInt32?)] = []
@@ -82,4 +104,31 @@ enum Displays {
     private static func property(_ service: io_service_t, _ key: String) -> Any? {
         IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
     }
+}
+
+/// A screen as its EDID names it. Its display ID doesn't last: a screen that reconnects while it is off
+/// (the Mac sleeps, a dock or cable drops) comes back under a new ID, still off.
+struct Screen: Equatable {
+    let vendor: UInt32
+    let model: UInt32
+    let serial: UInt32
+
+    init?(_ display: CGDirectDisplayID) {
+        self.init(vendor: CGDisplayVendorNumber(display), model: CGDisplayModelNumber(display),
+                  serial: CGDisplaySerialNumber(display))
+    }
+
+    init?(saved: [String: UInt32]) {
+        guard let vendor = saved["vendor"], let model = saved["model"], let serial = saved["serial"] else { return nil }
+        self.init(vendor: vendor, model: model, serial: serial)
+    }
+
+    private init?(vendor: UInt32, model: UInt32, serial: UInt32) {
+        guard vendor != 0 else { return nil }  // an ID macOS no longer knows reads as all zeros
+        self.vendor = vendor
+        self.model = model
+        self.serial = serial
+    }
+
+    var saved: [String: UInt32] { ["vendor": vendor, "model": model, "serial": serial] }
 }
