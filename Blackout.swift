@@ -11,6 +11,8 @@ final class Blackout {
     private static let turnedOffKey = "turnedOffDisplays"
     private static let turnedOffScreensKey = "turnedOffScreens"
     private static let fadeDuration: TimeInterval = 1.0
+    private static let retryInterval: TimeInterval = 2.0
+    private static var retry: Timer?
     private let onUserReturn: () -> Void
     private var windows: [(display: CGDirectDisplayID, window: NSWindow)] = []
     private var savedBrightness: [CGDirectDisplayID: Float] = [:]
@@ -26,6 +28,9 @@ final class Blackout {
     }
 
     func show() {
+        // Screens still off from an earlier time stay noted, and `hide` turns them on with this time's.
+        Self.retry?.invalidate()
+        Self.retry = nil
         IOPMAssertionCreateWithName(
             kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),
@@ -90,16 +95,32 @@ final class Blackout {
     /// Turns on the screens this app turned off: from `hide`, and at launch if a previous run ended without it
     /// (a crash or a forced quit). A screen that reconnected while off is back under a new ID, so the screens
     /// are found by what they are as well as by the IDs they had.
+    ///
+    /// A screen stays noted until it is on, and is tried again every few seconds: macOS may not turn one on
+    /// (the lid closing, the Mac going to sleep), and a screen that isn't there at that moment comes back off.
     static func turnBackOn(keeping modes: [CGDirectDisplayID: CGDisplayMode] = [:]) {
         let defaults = UserDefaults.standard
         let savedIDs = defaults.array(forKey: turnedOffKey) as? [UInt32] ?? []
-        let screens = (defaults.array(forKey: turnedOffScreensKey) as? [[String: UInt32]] ?? [])
-            .compactMap(Screen.init(saved:))
+        let screens = notedScreens()
         let renumbered = Displays.turnedOff(screens).filter { !savedIDs.contains($0) }
         // In the reverse order they went off: the main screen first, so the others come back around it.
         Displays.setEnabled((savedIDs + renumbered).reversed(), true, keeping: modes)
+        let stillOff = Displays.stillOff(screens)
         defaults.removeObject(forKey: turnedOffKey)
-        defaults.removeObject(forKey: turnedOffScreensKey)
+        if stillOff.isEmpty {
+            defaults.removeObject(forKey: turnedOffScreensKey)
+        } else {
+            defaults.set(stillOff.map(\.saved), forKey: turnedOffScreensKey)
+        }
+        retry?.invalidate()
+        retry = stillOff.isEmpty ? nil : Timer.scheduledTimer(withTimeInterval: retryInterval, repeats: false) { _ in
+            MainActor.assumeIsolated { turnBackOn() }
+        }
+    }
+
+    private static func notedScreens() -> [Screen] {
+        (UserDefaults.standard.array(forKey: turnedOffScreensKey) as? [[String: UInt32]] ?? [])
+            .compactMap(Screen.init(saved:))
     }
 
     /// Notes the screens before turning them off, so the next launch can turn them on if this one dies.
@@ -110,9 +131,12 @@ final class Blackout {
         return off
     }
 
+    /// The screens noted before stay noted: one still off from an earlier time isn't among these displays.
     private static func note(_ displays: [CGDirectDisplayID]) {
+        let screens = displays.compactMap(Screen.init)
+        let earlier = notedScreens().filter { !screens.contains($0) }
         UserDefaults.standard.set(displays, forKey: turnedOffKey)
-        UserDefaults.standard.set(displays.compactMap(Screen.init).map(\.saved), forKey: turnedOffScreensKey)
+        UserDefaults.standard.set((earlier + screens).map(\.saved), forKey: turnedOffScreensKey)
     }
 
     /// One frame of the fade. The black comes on along a perceptual curve, so the screens darken evenly

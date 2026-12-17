@@ -29,6 +29,14 @@ enum Displays {
         }
     }
 
+    /// The screens among these that aren't back on: a display that shows one is turned off, or none is there
+    /// (the Mac asleep, a dock or cable out), and a screen that comes back then comes back off.
+    static func stillOff(_ screens: [Screen]) -> [Screen] {
+        let on = online().compactMap(Screen.init)
+        let off = turnedOff(screens).compactMap(Screen.init)
+        return screens.filter { !on.contains($0) || off.contains($0) }
+    }
+
     static func physical() -> [CGDirectDisplayID] {
         let screens = hardwareScreens()
         return active().filter { display in
