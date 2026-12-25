@@ -2,7 +2,7 @@
 
 Screens off. Mac stays awake. Claude keeps working.
 
-- 🖥️ **Screens off, instantly**: press **⌃Esc** from any app, or pick **Start** from the menu bar.
+- 🖥️ **Screens off, gently**: press **⌃Esc** from any app, or pick **Start** from the menu bar. The screens fade to black, then turn off.
 - 🔌 **Really off**: external monitors get no signal and go to standby; the built-in screen goes black. Virtual displays stay on.
 - ⚡ **Mac stays awake**: it's not sleeping, it's *resting its eyes*. Your apps keep running.
 - 🖱️ **Back in a second**: move the mouse or press a key. Screens return, normal sleep rules too.
